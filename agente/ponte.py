@@ -17,7 +17,16 @@ from typing import Any
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
-from a2a.types import Artifact, Message, Part, Role, Task, TaskState, TaskStatus
+from a2a.types import (
+    Artifact,
+    Message,
+    Part,
+    Role,
+    Task,
+    TaskState,
+    TaskStatus,
+    TaskStatusUpdateEvent,
+)
 
 from cliente_mcp import ClienteMCP, ErroMCP, extrair_trace_id
 
@@ -143,6 +152,9 @@ class Ponte(AgentExecutor):
         texto: str,
         trace_id: str | None,
     ) -> None:
+        await self._transitar(context, event_queue, TaskState.TASK_STATE_SUBMITTED)
+        await self._transitar(context, event_queue, TaskState.TASK_STATE_WORKING)
+
         pedido = parse_pedido(texto)
         if pedido is None:
             await self._publicar(
@@ -202,6 +214,7 @@ class Ponte(AgentExecutor):
             resposta_de_escolha = {"action": "accept", "content": {"sala": escolha}}
 
         trace = trace_id or pausa.trace_id
+        await self._transitar(context, event_queue, TaskState.TASK_STATE_WORKING)
         try:
             resposta = await self.cliente.chamar_tool(
                 pausa.tool_name,
@@ -373,6 +386,19 @@ class Ponte(AgentExecutor):
             return _sem_repeticao(list(context.current_task.history))
         mensagem = context.message
         return [mensagem] if mensagem is not None else []
+
+    async def _transitar(
+        self,
+        context: RequestContext,
+        event_queue: EventQueue,
+        estado: TaskState,
+    ) -> None:
+        evento = TaskStatusUpdateEvent(
+            task_id=context.task_id,
+            context_id=context.context_id,
+            status=TaskStatus(state=estado),
+        )
+        await event_queue.enqueue_event(evento)
 
     async def _publicar(
         self,

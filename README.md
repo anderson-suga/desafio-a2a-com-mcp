@@ -8,7 +8,7 @@ da Task.
 
 ## 1. Como rodar
 
-A partir de um clone limpo (Python `>= 3.11` — testado com `3.14.11` — e `uv`):
+A partir de um clone limpo (Python `>= 3.11` — testado com `3.14.11` no sistema e `3.14.6` no `.venv` do `uv` — e `uv`):
 
 ```bash
 # 1. Instalar as dependencias travadas
@@ -54,20 +54,23 @@ curl -s http://localhost:7300/a2a \
 
 ## 2. Onde a ponte acontece
 
-Toda a traducao vive em `agente/ponte.py`. Na **ida**, `Ponte._pausar`
-(`agente/ponte.py:309`) le a entrada unica de `inputRequests` do resultado
-`input_required` da tool, guarda a `Pausa` (incluindo o `requestState` opaco) em
-`Ponte.pausas`, fora de qualquer campo da Task, e publica
-`TASK_STATE_INPUT_REQUIRED` com a linha `alternativas: ...`
-(`agente/ponte.py:363`). Na **volta**, `Ponte._continuar`
-(`agente/ponte.py:173`) interpreta `escolha=<id>` e chama o MCP de novo com
-`inputResponses` e o `requestState` ecoado byte a byte
-(`agente/ponte.py:211`); no servidor, o `RequestStateBoundary` do SDK dessela o
-estado antes de a tool rodar, e `_retomar` (`servidor-mcp/servidor.py:214`) le
-exclusivamente os valores selados — pedido e alternativas — para concluir,
-recusar ou reperguntar. Quem sela o `requestState` e o proprio servidor, em
-`_montar_input_required` (`servidor-mcp/servidor.py:89`), via politica
-configurada em `servidor-mcp/estado.py`.
+Toda a traducao vive em `agente/ponte.py`. Na abertura de uma nova Task,
+`Ponte._abrir` emite `TASK_STATE_SUBMITTED` e `TASK_STATE_WORKING` via
+`Ponte._transitar` (`agente/ponte.py:390`) antes de chamar o servidor MCP. Na
+**ida**, `Ponte._pausar` (`agente/ponte.py:322`) le a entrada unica de
+`inputRequests` do resultado `input_required` da tool, guarda a `Pausa`
+(incluindo o `requestState` opaco) em `Ponte.pausas`, fora de qualquer campo da
+Task, e publica `TASK_STATE_INPUT_REQUIRED` com a linha `alternativas: ...`
+(`agente/ponte.py:376`). Na **volta**, `Ponte._continuar`
+(`agente/ponte.py:185`) interpreta `escolha=<id>`, transita a Task para
+`TASK_STATE_WORKING` e chama o MCP de novo com `inputResponses` e o
+`requestState` ecoado byte a byte (`agente/ponte.py:223-224`); no servidor, o
+`RequestStateBoundary` do SDK dessela o estado antes de a tool rodar, e
+`_retomar` (`servidor-mcp/servidor.py:216`) le exclusivamente os valores selados
+— pedido e alternativas — para concluir, recusar ou reperguntar. Quem sela o
+`requestState` e o proprio servidor, em `_montar_input_required`
+(`servidor-mcp/servidor.py:89`), via politica configurada em
+`servidor-mcp/estado.py` (`montar_seguranca`).
 
 ## 3. Decisoes tecnicas
 
@@ -78,7 +81,7 @@ configurada em `servidor-mcp/estado.py`.
   `method` + `name` + hash dos `arguments` e recusa adulteracao com `-32602`
   (`"Invalid or expired requestState"`).
 - **Validade:** TTL de **15 minutos** (`ttl=900` em `servidor-mcp/estado.py`),
-  coerente com o `PRAZO_DA_PAUSA` do agente (`agente/ponte.py:24`).
+  coerente com o `PRAZO_DA_PAUSA` do agente (`agente/ponte.py:33`).
 - **Onde vive o estado:** Tasks em `InMemoryTaskStore` (via
   `LegacyRequestHandler`); pausas em `Ponte.pausas`, um dicionario indexado por
   `taskId` fora da Task — o `requestState` nunca entra em `status`, `history`,
@@ -109,9 +112,11 @@ configurada em `servidor-mcp/estado.py`.
   esta ausente ou vazio.
 - **Historico da Task:** o `task_manager.py` do `a2a-sdk` so promove
   `status.message` ao `history` na transicao seguinte
-  (`a2a/server/tasks/task_manager.py`, `save_task_event`). O agente publica a
-  Task final ja com o historico completo, entao a mensagem exata aparece tanto
-  em `status.message` quanto em `history` — inclusive em `TASK_STATE_FAILED`.
+  (`a2a/server/tasks/task_manager.py`, `save_task_event`). Os eventos
+  intermediarios (`TASK_STATE_SUBMITTED` e `TASK_STATE_WORKING`) saem sem
+  `status.message`, e o agente publica a Task final/pausada ja com o historico
+  completo, entao a mensagem exata aparece tanto em `status.message` quanto em
+  `history` — inclusive em `TASK_STATE_FAILED`.
 - **Forma de artefato e de `GetTask`:** `result.task` tambem no `GetTask` e
   `artifacts: []` sempre presente, normalizados em `agente/agente.py`
   (`_com_task`), porque `MessageToDict` do protobuf omite listas vazias.
@@ -132,7 +137,7 @@ Execucao com os dois processos recem-iniciados
 (`python3 validador/validar.py --agente http://localhost:7300 --mcp http://localhost:7301`):
 
 ```text
-trace-id desta execucao: 92685c7f9bdecf5a3689fe5e0f103b91
+trace-id desta execucao: 5986045974cf29650810aec2e1e09c6a
 procure esse valor no stderr do servidor MCP para conferir a propagacao do traceparent.
 
 PASS 01 tools/list traz as tres tools

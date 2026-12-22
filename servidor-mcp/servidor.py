@@ -25,7 +25,7 @@ from mcp_types.jsonrpc import INVALID_PARAMS, MISSING_REQUIRED_CLIENT_CAPABILITY
 from pydantic import BaseModel
 
 from dominio import Agenda, ErroDeDominio
-from estado import carregar_segredo
+from estado import montar_seguranca
 from transporte import BordaMCP
 
 NOME_DO_SERVIDOR = "central-de-salas"
@@ -274,11 +274,8 @@ def _retomar(agenda: Agenda, ctx: Context) -> ReservaOut | InputRequiredResult:
 
 
 def main() -> None:
-    segredo = carregar_segredo()
     agenda = Agenda()
-    servidor = criar_servidor(
-        agenda, RequestStateSecurity(keys=[segredo], ttl=900)
-    )
+    servidor = criar_servidor(agenda, montar_seguranca())
     app = BordaMCP(
         servidor.streamable_http_app(
             streamable_http_path=CAMINHO,
